@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="無底洞">
+<meta name="theme-color" content="#000000">
+<title>無底洞</title>
+<style>
+:root{color-scheme:dark;--ink:#e8f6ff;--accent:#4fd1ff}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);overflow:hidden;
+  font:16px/1.5 -apple-system,"PingFang TC","Noto Sans TC",system-ui,sans-serif;
+  -webkit-user-select:none;user-select:none;touch-action:none}
+canvas#c{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;display:block}
+.layer{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:18px;padding:calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px);
+  text-align:center;background:rgba(0,0,0,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.hidden{display:none!important}
+h1{margin:0;font-size:40px;line-height:1.05;font-weight:700;letter-spacing:.02em}
+p{margin:0;max-width:30em;color:#b9cfdc}
+button{font:inherit;color:var(--ink);background:rgba(79,209,255,.16);border:1px solid rgba(79,209,255,.6);
+  border-radius:999px;min-height:48px;padding:0 26px;cursor:pointer}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button.primary{background:var(--accent);color:#00131d;font-weight:700;border:0;min-width:200px}
+button.link{background:none;border:0;color:#9fbfcf;text-decoration:underline;min-height:44px}
+#preview{position:relative;width:min(70vw,300px);aspect-ratio:3/4;border-radius:28px;overflow:hidden;
+  background:#111;border:2px solid rgba(79,209,255,.5)}
+#preview video,#preview canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#status{min-height:3em;font-size:17px;color:var(--ink)}
+#bar{width:min(70vw,300px);height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .1s}
+#hud{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 16px);display:flex;
+  justify-content:center;gap:12px;transition:opacity .4s;pointer-events:none}
+#hud button{pointer-events:auto}
+#hud button{background:rgba(0,0,0,.45);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+#hud.dim{opacity:.18}
+#info{position:fixed;left:12px;top:calc(env(safe-area-inset-top) + 10px);font:12px/1.4 ui-monospace,Menlo,monospace;
+  color:#9fe6ff;background:rgba(0,0,0,.5);padding:6px 8px;border-radius:8px;white-space:pre;pointer-events:none}
+#panel{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 76px);max-width:420px;margin:auto;
+  background:rgba(8,18,26,.92);border:1px solid rgba(79,209,255,.35);border-radius:18px;padding:16px 18px;
+  display:grid;gap:12px;text-align:start}
+#panel label{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px}
+#panel input[type=range]{flex:1;max-width:55%;accent-color:var(--accent)}
+#panel input[type=checkbox]{width:24px;height:24px;accent-color:var(--accent)}
+#panel small{color:#8aa7b6}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="start" class="layer">
+  <h1>無底洞</h1>
+  <p>前鏡頭會追蹤你眼睛的位置，即時改變畫面透視，讓整個螢幕看起來像一個往手機裡延伸的洞。</p>
+  <p><small>建議：閉上一隻眼睛看效果最強。影像只在手機上處理，不會上傳。</small></p>
+  <button id="go" class="primary">開啟相機並開始</button>
+  <button id="sim" class="link">沒有相機？用手指拖曳模擬</button>
+  <p id="err" style="color:#ff9b8a"></p>
+</div>
+
+<div id="align" class="layer hidden">
+  <div id="preview"><video id="v" playsinline muted autoplay></video><canvas id="ov"></canvas></div>
+  <div id="bar"><i></i></div>
+  <div id="status">載入臉部追蹤模型中…</div>
+  <button id="skip" class="link">直接開始（以目前位置當中心）</button>
+</div>
+
+<div id="hud" class="hidden">
+  <button id="reset">重置</button>
+  <button id="gear" aria-label="設定">設定</button>
+</div>
+
+<div id="panel" class="hidden">
+  <label>效果強度 <input id="gain" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
+  <label>假設距離 <span id="distv"></span><input id="dist" type="range" min="20" max="60" step="1" value="32"></label>
+  <label>洞的深度紋路間距 <input id="step" type="range" min="15" max="80" step="1" value="35"></label>
+  <label>左右反轉 <input id="flipx" type="checkbox"></label>
+  <label>上下反轉 <input id="flipy" type="checkbox"></label>
+  <label>顯示追蹤數值 <input id="showdbg" type="checkbox"></label>
+  <small>如果移動頭部時洞的方向「跟著你跑」而不是「被牆擋住」，請打開左右或上下反轉。</small>
+</div>
+
+<pre id="info" class="hidden"></pre>
+
+<script type="module">
+{
+const MP_VER = '0.10.35';
+const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const PX_PER_MM = 6.0;   // iPhone：約 6 個 CSS px = 1 mm
+const IPD_MM = 63;       // 成人平均瞳距
+const $ = id => document.getElementById(id);
+
+// ---------- 設定（存在本機） ----------
+const S = {gain:1, dist:32, step:35, flipx:false, flipy:false, dbg:false};
+try { Object.assign(S, JSON.parse(localStorage.getItem('hole-settings') || '{}')); } catch {}
+const save = () => { try { localStorage.setItem('hole-settings', JSON.stringify(S)); } catch {} };
+for (const k of ['gain','dist','step']) {
+  $(k).value = S[k];
+  $(k).addEventListener('input', e => { S[k] = +e.target.value; save(); showDist(); });
+}
+for (const k of ["flipx","flipy","dbg"]) {
+  const el = $(k === 'dbg' ? 'showdbg' : k);
+  el.checked = S[k];
+  el.addEventListener('change', e => { S[k] = e.target.checked; save(); $('info').classList.toggle('hidden', !S.dbg); });
+}
+const showDist = () => $('distv').textContent = S.dist + ' cm';
+showDist();
+$('info').classList.toggle('hidden', !S.dbg);
+
+// ---------- 眼睛位置（單位 mm，原點在螢幕中心，x 向右、y 向上、z 朝向使用者） ----------
+const eye = {x:0, y:0, z:S.dist*10};
+const target = {x:0, y:0, z:S.dist*10};
+let calib = null;        // {mx, my, ipd}
+let mode = 'none';       // 'face' | 'sim'
+let tracking = false;
+let lastFaceAt = 0;
+
+// ---------- 畫布 ----------
+const cv = $('c'), ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, perim = [], dust = [];
+function resize() {
+  DPR = Math.min(devicePixelRatio || 1, 3);
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+  perim = perimeterPoints(W, H, cornerR(), 14*PX_PER_MM);
+}
+const cornerR = () => Math.min(W, H) * 0.14;
+addEventListener('resize', resize);
+resize();
+
+// 沿著圓角矩形邊界取點（以中心為原點）
+function perimeterPoints(w, h, r, gap) {
+  const pts = [], hw = w/2, hh = h/2;
+  const edge = (x0,y0,x1,y1) => {
+    const len = Math.hypot(x1-x0, y1-y0), n = Math.max(1, Math.round(len/gap));
+    for (let i = 0; i < n; i++) pts.push([x0+(x1-x0)*i/n, y0+(y1-y0)*i/n]);
+  };
+  const arc = (cx,cy,a0) => { for (let i = 0; i < 3; i++) { const a = a0 + Math.PI/2*i/3; pts.push([cx+r*Math.cos(a), cy+r*Math.sin(a)]); } };
+  edge(-hw+r,-hh, hw-r,-hh); arc(hw-r,-hh+r,-Math.PI/2);
+  edge(hw,-hh+r, hw,hh-r);   arc(hw-r,hh-r,0);
+  edge(hw-r,hh, -hw+r,hh);   arc(-hw+r,hh-r,Math.PI/2);
+  edge(-hw,hh-r, -hw,-hh+r); arc(-hw+r,-hh+r,Math.PI);
+  return pts;
+}
+
+// 漂浮的光點，給額外的深度線索
+for (let i = 0; i < 70; i++) dust.push({u:Math.random()*2-1, v:Math.random()*2-1, d:Math.random()*3000, sp:0.15+Math.random()*0.5});
+
+function rrect(cx, cy, hw, hh, r) {
+  ctx.moveTo(cx-hw+r, cy-hh);
+  ctx.arcTo(cx+hw, cy-hh, cx+hw, cy+hh, r);
+  ctx.arcTo(cx+hw, cy+hh, cx-hw, cy+hh, r);
+  ctx.arcTo(cx-hw, cy+hh, cx-hw, cy-hh, r);
+  ctx.arcTo(cx-hw, cy-hh, cx+hw, cy-hh, r);
+  ctx.closePath();
+}
+
+let lastFrame = performance.now(), fps = 0;
+function draw(now) {
+  const dt = Math.min(0.1, (now - lastFrame)/1000); lastFrame = now;
+  fps = fps*0.9 + (1/Math.max(dt,1e-3))*0.1;
+
+  // 平滑
+  const k = 1 - Math.pow(0.0005, dt);
+  eye.x += (target.x-eye.x)*k; eye.y += (target.y-eye.y)*k; eye.z += (target.z-eye.z)*k;
+
+  // 眼睛位置轉成畫布座標（px，原點在螢幕中心，y 向下）
+  const Ex = eye.x*PX_PER_MM, Ey = -eye.y*PX_PER_MM, Ez = Math.max(80, eye.z)*PX_PER_MM;
+  // 深度 D（螢幕後方的距離）的一圈，投影後 = 螢幕外框縮放 s 倍、中心移到 E*(1-s)
+  const ring = D => { const s = Ez/(Ez+D); return {s, cx:Ex*(1-s), cy:Ey*(1-s)}; };
+
+  ctx.setTransform(DPR,0,0,DPR,W*DPR/2,H*DPR/2);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(-W/2, -H/2, W, H);
+
+  const step = S.step*PX_PER_MM, N = 90, fogLen = 9*step + 900;
+  const R = cornerR(), hw = W/2, hh = H/2;
+  const fog = D => Math.exp(-D/fogLen);
+
+  // 牆面：由遠到近填色
+  for (let i = N-1; i >= 0; i--) {
+    const a = ring(i*step), b = ring((i+1)*step), f = fog((i+0.5)*step);
+    const lit = (i % 2 ? 0.75 : 1) * f;
+    ctx.beginPath();
+    rrect(a.cx, a.cy, hw*a.s, hh*a.s, R*a.s);
+    rrect(b.cx, b.cy, hw*b.s, hh*b.s, R*b.s);
+    ctx.fillStyle = `rgb(${8+22*lit|0},${20+60*lit|0},${34+90*lit|0})`;
+    ctx.fill('evenodd');
+  }
+
+  // 縱向線：從邊框往消失點（眼睛正前方）延伸
+  ctx.lineWidth = 1;
+  for (let i = 0; i < N; i++) {
+    const a = ring(i*step), b = ring((i+1)*step), f = fog((i+0.5)*step);
+    if (f < 0.02) break;
+    ctx.beginPath();
+    for (const [px, py] of perim) {
+      ctx.moveTo(px*a.s + a.cx, py*a.s + a.cy);
+      ctx.lineTo(px*b.s + b.cx, py*b.s + b.cy);
+    }
+    ctx.strokeStyle = `rgba(79,209,255,${0.55*f})`;
+    ctx.stroke();
+  }
+
+  // 橫向環
+  for (let i = 1; i < N; i++) {
+    const a = ring(i*step), f = fog(i*step);
+    if (f < 0.02) break;
+    ctx.beginPath();
+    rrect(a.cx, a.cy, hw*a.s, hh*a.s, R*a.s);
+    ctx.strokeStyle = `rgba(120,225,255,${0.75*f})`;
+    ctx.lineWidth = Math.max(0.5, 2*a.s);
+    ctx.stroke();
+  }
+
+  // 光點：慢慢往洞裡飄
+  for (const p of dust) {
+    p.d += p.sp*60*dt*PX_PER_MM;
+    if (p.d > 4000) { p.d = 0; p.u = Math.random()*2-1; p.v = Math.random()*2-1; }
+    const r = ring(p.d), f = fog(p.d);
+    const x = p.u*hw*0.85*r.s + r.cx, y = p.v*hh*0.85*r.s + r.cy;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(0.6, 3.2*r.s), 0, 7);
+    ctx.fillStyle = `rgba(200,245,255,${0.9*f})`;
+    ctx.fill();
+  }
+
+  if (S.dbg) {
+    $('info').textContent =
+      `模式 ${mode}  ${fps.toFixed(0)} fps\n` +
+      `眼睛 x ${eye.x.toFixed(0)} mm  y ${eye.y.toFixed(0)} mm  z ${eye.z.toFixed(0)} mm\n` +
+      (mode === 'face' ? (now - lastFaceAt < 500 ? '偵測到臉' : '找不到臉（保持上次位置）') : '');
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+// ---------- 模擬模式：手指拖曳當作眼睛位置 ----------
+function startSim() {
+  mode = 'sim'; tracking = true;
+  $('start').classList.add('hidden');
+  showHud();
+}
+cv.addEventListener('pointermove', e => {
+  if (mode !== 'sim' || (e.pointerType !== 'mouse' && !e.buttons)) return;
+  target.x = (e.clientX - W/2)/(W/2) * 60;
+  target.y = -(e.clientY - H/2)/(H/2) * 90;
+});
+cv.addEventListener('pointerdown', e => { wake(); if (mode === 'sim') cv.dispatchEvent(new PointerEvent('pointermove', e)); });
+
+// ---------- 臉部追蹤 ----------
+const video = $('v'), ov = $('ov'), octx = ov.getContext('2d');
+let landmarker = null, stream = null, lastVT = -1;
+let alignBuf = [], aligning = false;
+
+async function loadModel() {
+  const {FaceLandmarker, FilesetResolver} = await import(`${MP_URL}/vision_bundle.mjs`);
+  const files = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
+  const opts = d => ({baseOptions:{modelAssetPath:MODEL, delegate:d}, runningMode:'VIDEO', numFaces:1});
+  try { return await FaceLandmarker.createFromOptions(files, opts('GPU')); }
+  catch { return await FaceLandmarker.createFromOptions(files, opts('CPU')); }
+}
+
+async function openCamera() {
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio:false, video:{facingMode:'user', width:{ideal:640}, height:{ideal:480}}
+  });
+  video.srcObject = stream;
+  await video.play();
+}
+
+async function startFace() {
+  $('err').textContent = '';
+  $('go').disabled = true;
+  try {
+    await openCamera();
+  } catch (e) {
+    $('go').disabled = false;
+    $('err').textContent = '無法開啟相機：' + (e.message || e.name) + '。請確認使用 Safari、網址是 https，並允許相機權限。';
+    return;
+  }
+  mode = 'face';
+  $('start').classList.add('hidden');
+  beginAlign();
+  try {
+    landmarker = await loadModel();
+  } catch (e) {
+    $('status').textContent = '臉部追蹤模型載入失敗，請檢查網路後重新整理。';
+    return;
+  }
+  requestAnimationFrame(detectLoop);
+}
+
+function beginAlign() {
+  aligning = true; tracking = false; alignBuf = [];
+  $('align').classList.remove('hidden');
+  $('hud').classList.add('hidden');
+  $('panel').classList.add('hidden');
+  $('bar').firstElementChild.style.width = '0';
+  if (landmarker) $('status').textContent = '把臉移到框的中央，正對螢幕';
+}
+
+function measure(res) {
+  const L = res.faceLandmarks && res.faceLandmarks[0];
+  if (!L || L.length < 478) return null;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const a = L[468], b = L[473];               // 兩個虹膜中心
+  return {
+    mx: (a.x+b.x)/2*vw, my: (a.y+b.y)/2*vh,
+    ipd: Math.hypot((a.x-b.x)*vw, (a.y-b.y)*vh, (a.z-b.z)*vw),
+    nx: (a.x+b.x)/2, ny: (a.y+b.y)/2, ax:a.x, ay:a.y, bx:b.x, by:b.y,
+    w: Math.abs(a.x-b.x)
+  };
+}
+
+function detectLoop() {
+  if (landmarker && video.readyState >= 2 && video.currentTime !== lastVT) {
+    lastVT = video.currentTime;
+    let res = null;
+    try { res = landmarker.detectForVideo(video, performance.now()); } catch {}
+    const m = res && measure(res);
+    if (m) lastFaceAt = performance.now();
+    if (aligning) alignStep(m);
+    else if (tracking && m && calib) applyMeasure(m);
+    if (aligning || S.dbg) drawOverlay(m);
+  }
+  requestAnimationFrame(detectLoop);
+}
+
+function alignStep(m) {
+  const st = $('status'), bar = $('bar').firstElementChild;
+  if (!m) { alignBuf = []; bar.style.width = '0'; st.textContent = '找不到臉，請讓臉出現在畫面中'; return; }
+  const offX = m.nx - 0.5, offY = m.ny - 0.42;
+  if (m.w < 0.12) { alignBuf = []; st.textContent = '太遠了，手機拿近一點'; }
+  else if (m.w > 0.42) { alignBuf = []; st.textContent = '太近了，手機拿遠一點'; }
+  else if (Math.abs(offX) > 0.14 || Math.abs(offY) > 0.16) { alignBuf = []; st.textContent = '把臉移到框的中央'; }
+  else {
+    alignBuf.push(m);
+    const prev = alignBuf[0];
+    if (Math.hypot(m.mx-prev.mx, m.my-prev.my) > m.ipd*0.25) alignBuf = [m];
+    st.textContent = '很好，保持不動…';
+  }
+  const need = 20;
+  bar.style.width = Math.min(100, alignBuf.length/need*100) + '%';
+  if (alignBuf.length >= need) finishAlign(alignBuf);
+}
+
+function finishAlign(buf) {
+  const avg = key => buf.reduce((s, m) => s + m[key], 0)/buf.length;
+  calib = {mx:avg('mx'), my:avg('my'), ipd:avg('ipd')};
+  eye.x = eye.y = target.x = target.y = 0;
+  eye.z = target.z = S.dist*10;
+  aligning = false; tracking = true;
+  $('align').classList.add('hidden');
+  showHud();
+}
+
+function applyMeasure(m) {
+  const mmPerPx = IPD_MM / m.ipd;
+  // 前鏡頭原始畫面沒有鏡像：使用者往自己右邊移，影像 x 會變小
+  const sx = S.flipx ? 1 : -1, sy = S.flipy ? 1 : -1;
+  target.x = sx * (m.mx - calib.mx) * mmPerPx * S.gain;
+  target.y = sy * (m.my - calib.my) * mmPerPx * S.gain;
+  target.z = Math.min(1200, Math.max(120, S.dist*10 * calib.ipd/m.ipd));
+}
+
+function drawOverlay(m) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw) return;
+  if (ov.width !== vw) { ov.width = vw; ov.height = vh; }
+  octx.clearRect(0, 0, vw, vh);
+  // 對準框
+  octx.strokeStyle = 'rgba(79,209,255,.7)'; octx.lineWidth = vw*0.008;
+  octx.beginPath(); octx.ellipse(vw*0.5, vh*0.48, vw*0.26, vh*0.27, 0, 0, 7); octx.stroke();
+  if (!m) return;
+  octx.fillStyle = '#4fd1ff';
+  for (const [x, y] of [[m.ax, m.ay], [m.bx, m.by]]) { octx.beginPath(); octx.arc(x*vw, y*vh, vw*0.012, 0, 7); octx.fill(); }
+}
+
+// 相機被系統中斷（切到背景）後回來時重新開啟
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || mode !== 'face') return;
+  const live = stream && stream.getVideoTracks().some(t => t.readyState === 'live');
+  if (!live) { try { await openCamera(); } catch {} }
+});
+
+// ---------- 介面 ----------
+let hudTimer = 0;
+function showHud() { $('hud').classList.remove('hidden'); wake(); }
+function wake() {
+  $('hud').classList.remove('dim');
+  clearTimeout(hudTimer);
+  hudTimer = setTimeout(() => { if ($('panel').classList.contains('hidden')) $('hud').classList.add('dim'); }, 3000);
+}
+$('go').addEventListener('click', startFace);
+$('sim').addEventListener('click', startSim);
+$('skip').addEventListener('click', () => {
+  if (alignBuf.length) finishAlign(alignBuf.slice(-5));
+  else $('status').textContent = '需要先偵測到臉才能開始';
+});
+$('reset').addEventListener('click', () => {
+  wake();
+  if (mode === 'face') beginAlign();
+  else { target.x = target.y = 0; target.z = S.dist*10; }
+});
+$('gear').addEventListener('click', () => { $('panel').classList.toggle('hidden'); wake(); });
+$('panel').addEventListener('pointerdown', wake);
+}
+</script>
+</body>
+</html>
